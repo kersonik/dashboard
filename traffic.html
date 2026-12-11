@@ -113,6 +113,7 @@
         .tag-Cloudflare { background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.3); }
         .tag-Scanner { background: rgba(248, 81, 73, 0.15); color: #f85149; border: 1px solid rgba(248, 81, 73, 0.3); }
         .tag-Bot { background: rgba(167, 139, 250, 0.15); color: #a78bfa; border: 1px solid rgba(167, 139, 250, 0.3); }
+        .tag-Server { background: rgba(63, 185, 80, 0.15); color: #3fb950; border: 1px solid rgba(63, 185, 80, 0.3); }
     </style>
 </head>
 <body>
@@ -162,6 +163,7 @@
             <option value="Cloudflare">Cloudflare</option>
             <option value="Scanner">Scanner</option>
             <option value="Bot">Bot</option>
+            <option value="Server / VPN">Server / VPN</option>
         </select>
         <select id="filter-sort" onchange="onSortSelect()">
             <option value="hits">Řadit: Počet přístupů</option>
@@ -326,7 +328,7 @@ function renderIps() {
             .map(([d, c]) => `<span class="badge-dom">${d} (${c})</span>`)
             .join(' ');
         const tagBadges = (row.tags || [])
-            .map(t => `<span class="badge-tag tag-${t}">${t}</span>`)
+            .map(t => `<span class="badge-tag tag-${t.split(' ')[0]}">${t}</span>`)
             .join('');
         const cfLine = (row.cf_ips && row.cf_ips.length)
             ? `<div class="sub">CF: ${row.cf_ips.join(', ')}</div>`

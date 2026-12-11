@@ -37,19 +37,27 @@ if (file_exists($statsFile) && file_exists($ipsFile)) {
     }
 }
 
+$configFile = __DIR__ . "/config.php";
+$config     = file_exists($configFile) ? (require $configFile) : [];
+$ownIps     = $config["own_ips"] ?? ["92.5.10.239", "127.0.0.1"];
+
 function isCloudflareIp(string $ip): bool {
     return (bool)preg_match('/^(104\.(1[6-9]|2[0-9]|3[01])\.|172\.(6[4-9]|7[01])\.|141\.101\.|108\.162\.|162\.158\.|188\.114\.|190\.93\.|197\.234\.|198\.41\.|173\.245\.|103\.2[12]\.|103\.31\.)/', $ip);
 }
 
-function detectTags(string $ip, string $path, string $ua, array $cfIps): array {
+function detectTags(string $ip, string $path, string $ua, array $cfIps, array $ownIps): array {
     $tags = [];
+    $isOwn = in_array($ip, $ownIps, true);
+    if ($isOwn) {
+        $tags[] = "Server / VPN";
+    }
     if (!empty($cfIps) || isCloudflareIp($ip)) {
         $tags[] = "Cloudflare";
     }
     if (preg_match('/(\.env|wp-login|xmlrpc|phpmyadmin|\.git|actuator|eval-stdin)/i', $path)) {
         $tags[] = "Scanner";
     }
-    if (preg_match('/(bot|crawler|spider|curl|python|libwww|scan|zgrab|masscan)/i', $ua)) {
+    if (!$isOwn && preg_match('/(bot|crawler|spider|curl|python|libwww|scan|zgrab|masscan)/i', $ua)) {
         $tags[] = "Bot";
     }
     return $tags;
@@ -217,7 +225,7 @@ uasort($outputHosts, fn($a, $b) => $b["life_hits"] <=> $a["life_hits"]);
 
 foreach ($ips as &$ipRow) {
     $ipRow["last_seen_iso"] = date("Y-m-d H:i:s", $ipRow["last_seen"]);
-    $ipRow["tags"] = detectTags($ipRow["ip"], $ipRow["last_path"], $ipRow["ua_short"], $ipRow["cf_ips"]);
+    $ipRow["tags"] = detectTags($ipRow["ip"], $ipRow["last_path"], $ipRow["ua_short"], $ipRow["cf_ips"], $ownIps);
 }
 unset($ipRow);
 uasort($ips, fn($a, $b) => $b["hits"] <=> $a["hits"]);
