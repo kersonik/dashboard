@@ -14,7 +14,6 @@
             --text: #c9d1d9;
             --text-bright: #ffffff;
             --text-dim: #768390;
-            --status-green: #3fb950;
         }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -25,7 +24,7 @@
             display: flex;
             justify-content: center;
         }
-        .container { width: 100%; max-width: 960px; display: flex; flex-direction: column; gap: 1.5rem; }
+        .container { width: 100%; max-width: 1060px; display: flex; flex-direction: column; gap: 1.5rem; }
         header {
             display: flex;
             justify-content: space-between;
@@ -43,22 +42,19 @@
             border-radius: 6px;
         }
         .back-link:hover { border-color: var(--border-hover); }
-        .meta-bar {
-            display: flex;
-            justify-content: space-between;
-            font-size: 0.8rem;
-            color: var(--text-dim);
-        }
+        .meta-bar { display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem; color: var(--text-dim); }
+        .section-title { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 1.2px; color: var(--text-dim); margin-top: 0.5rem; }
         .panel {
             background: var(--panel);
             border: 1px solid var(--border);
             border-radius: 8px;
             overflow-x: auto;
         }
-        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-        th, td { padding: 0.85rem 1rem; text-align: right; border-bottom: 1px solid var(--border); }
+        table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+        th, td { padding: 0.75rem 0.9rem; text-align: right; border-bottom: 1px solid var(--border); }
         th:first-child, td:first-child { text-align: left; color: var(--text-bright); font-weight: 600; }
-        th { color: var(--text-dim); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; }
+        td.left, th.left { text-align: left; }
+        th { color: var(--text-dim); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 1px; }
         tr:last-child td { border-bottom: none; }
         tr:hover td { background: rgba(59, 130, 246, 0.05); }
         .sub { color: var(--text-dim); font-size: 0.75rem; }
@@ -73,6 +69,35 @@
             font-size: 0.75rem;
         }
         .btn-refresh:hover { border-color: var(--accent); color: var(--text-bright); }
+        .filters {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.6rem;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 0.8rem;
+        }
+        .filters input, .filters select {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--text-bright);
+            padding: 0.4rem 0.6rem;
+            border-radius: 5px;
+            font-family: inherit;
+            font-size: 0.8rem;
+        }
+        .filters input { flex: 1; min-width: 180px; }
+        .badge-dom {
+            display: inline-block;
+            background: rgba(96, 165, 250, 0.12);
+            border: 1px solid rgba(96, 165, 250, 0.25);
+            color: var(--accent);
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-size: 0.7rem;
+            margin: 1px 2px;
+        }
     </style>
 </head>
 <body>
@@ -87,6 +112,7 @@
         <button class="btn-refresh" onclick="loadTraffic(true)">Obnovit nyní</button>
     </div>
 
+    <div class="section-title">Přehled podle domén</div>
     <div class="panel">
         <table>
             <thead>
@@ -103,24 +129,66 @@
             </tbody>
         </table>
     </div>
+
+    <div class="section-title">Evidence IP adres (<span id="ip-count">0</span>)</div>
+    <div class="filters">
+        <input type="text" id="filter-ip" placeholder="Hledat IP adresu..." oninput="renderIps()">
+        <select id="filter-domain" onchange="renderIps()">
+            <option value="">Všechny domény</option>
+        </select>
+        <select id="filter-window" onchange="renderIps()">
+            <option value="hits">Období: Vše (lifetime)</option>
+            <option value="h24">Posledních 24h</option>
+            <option value="d7">Posledních 7 dní</option>
+            <option value="d30">Posledních 30 dní</option>
+        </select>
+        <select id="filter-sort" onchange="renderIps()">
+            <option value="hits">Řadit: Počet přístupů</option>
+            <option value="last_seen">Řadit: Poslední přístup</option>
+            <option value="ip">Řadit: IP adresa</option>
+        </select>
+    </div>
+
+    <div class="panel">
+        <table>
+            <thead>
+                <tr>
+                    <th>IP adresa</th>
+                    <th>Přístupy</th>
+                    <th class="left">Domény</th>
+                    <th class="left">Poslední cesta / UA</th>
+                    <th>Poslední přístup</th>
+                </tr>
+            </thead>
+            <tbody id="ips-body">
+                <tr><td colspan="5" style="text-align:center;color:var(--text-dim);">Načítám IP...</td></tr>
+            </tbody>
+        </table>
+    </div>
 </div>
 
 <script>
+let ALL_IPS = [];
+
 async function loadTraffic(force = false) {
     try {
         const res = await fetch('traffic_api.php' + (force ? '?refresh=1' : ''));
         const data = await res.json();
         document.getElementById('updated-at').innerText = data.updated_at || 'N/A';
+
         const tbody = document.getElementById('traffic-body');
         tbody.innerHTML = '';
-
         const entries = Object.entries(data.hosts || {});
-        if (!entries.length) {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-dim);">Zatím žádná data.</td></tr>';
-            return;
-        }
+        const domSelect = document.getElementById('filter-domain');
+        const currentDom = domSelect.value;
+        domSelect.innerHTML = '<option value="">Všechny domény</option>';
 
         entries.forEach(([host, s]) => {
+            const opt = document.createElement('option');
+            opt.value = host;
+            opt.textContent = host;
+            domSelect.appendChild(opt);
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>${host}</td>
@@ -131,10 +199,60 @@ async function loadTraffic(force = false) {
             `;
             tbody.appendChild(tr);
         });
+        domSelect.value = currentDom;
+
+        ALL_IPS = data.ips || [];
+        renderIps();
     } catch (e) {
         console.error(e);
     }
 }
+
+function renderIps() {
+    const qIp = document.getElementById('filter-ip').value.trim().toLowerCase();
+    const qDom = document.getElementById('filter-domain').value;
+    const win = document.getElementById('filter-window').value;
+    const sortBy = document.getElementById('filter-sort').value;
+
+    let list = ALL_IPS.filter(row => {
+        if (qIp && !row.ip.toLowerCase().includes(qIp)) return false;
+        if (qDom && !(row.domains && row.domains[qDom])) return false;
+        if ((row[win] || 0) <= 0) return false;
+        return true;
+    });
+
+    list.sort((a, b) => {
+        if (sortBy === 'last_seen') return (b.last_seen || 0) - (a.last_seen || 0);
+        if (sortBy === 'ip') return a.ip.localeCompare(b.ip);
+        return (b[win] || 0) - (a[win] || 0);
+    });
+
+    document.getElementById('ip-count').innerText = list.length;
+    const tbody = document.getElementById('ips-body');
+    tbody.innerHTML = '';
+
+    const shown = list.slice(0, 300);
+    if (!shown.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-dim);">Žádné IP neodpovídají filtru.</td></tr>';
+        return;
+    }
+
+    shown.forEach(row => {
+        const domBadges = Object.entries(row.domains || {})
+            .map(([d, c]) => `<span class="badge-dom">${d} (${c})</span>`)
+            .join(' ');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>${row.ip}</td>
+            <td><strong>${row[win] || 0}</strong></td>
+            <td class="left">${domBadges}</td>
+            <td class="left"><div>${row.last_path || '/'}</div><div class="sub">${row.ua_short || ''}</div></td>
+            <td class="sub">${row.last_seen_iso || ''}</td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
 loadTraffic();
 </script>
 </body>

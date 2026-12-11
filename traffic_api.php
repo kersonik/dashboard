@@ -1,11 +1,23 @@
 <?php
 header("Content-Type: application/json");
 
-$statsFile = __DIR__ . "/traffic_stats.json";
-$cacheTtl = 60; // refresh max once per minute on request
+$dataDir = __DIR__ . "/data";
+if (!is_dir($dataDir)) {
+    @mkdir($dataDir, 0750, true);
+}
 
-if (!isset($_GET["refresh"]) && file_exists($statsFile) && (time() - filemtime($statsFile) < $cacheTtl)) {
-    readfile($statsFile);
+$statsFile = $dataDir . "/traffic_stats.json";
+$ipsFile   = $dataDir . "/traffic_ips.json";
+$cacheTtl  = 60;
+
+if (!isset($_GET["refresh"]) && file_exists($statsFile) && file_exists($ipsFile) && (time() - filemtime($statsFile) < $cacheTtl)) {
+    $stats = json_decode(file_get_contents($statsFile), true) ?: [];
+    $ipsData = json_decode(file_get_contents($ipsFile), true) ?: [];
+    echo json_encode([
+        "updated_at" => $stats["updated_at"] ?? "N/A",
+        "hosts"      => $stats["hosts"] ?? [],
+        "ips"        => array_values($ipsData["ips"] ?? [])
+    ], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -14,16 +26,16 @@ $logFiles = array_merge(
     array_filter(["/var/log/nginx/access.log.1", "/var/log/nginx/access.log"], "file_exists")
 );
 
-$now = time();
+$now  = time();
 $t24h = $now - 86400;
 $t7d  = $now - 7 * 86400;
 $t30d = $now - 30 * 86400;
 
-// Load existing lifetime totals if any
-$existing = file_exists($statsFile) ? (json_decode(file_get_contents($statsFile), true) ?: []) : [];
-$daily = $existing["daily"] ?? []; // [date => [host => [hits => int, ips => [hash => 1]]]]
+$existingStats = file_exists($statsFile) ? (json_decode(file_get_contents($statsFile), true) ?: []) : [];
+$daily = $existingStats["daily"] ?? [];
 
-$pattern = '/^(?:([a-zA-Z0-9.-]+)\s+)?(\d+\.\d+\.\d+\.\d+|[0-9a-fA-F:]+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([^"]*)"\s+(\d{3})/';
+$ips = [];
+$pattern = '/^(?:([a-zA-Z0-9.-]+)\s+)?(\d+\.\d+\.\d+\.\d+|[0-9a-fA-F:]+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([^"]*)"\s+(\d{3})\s+\d+\s+"[^"]*"\s+"([^"]*)"/';
 
 foreach ($logFiles as $file) {
     $isGz = str_ends_with($file, ".gz");
@@ -36,9 +48,15 @@ foreach ($logFiles as $file) {
         if (!preg_match($pattern, $line, $m)) continue;
 
         $host = $m[1] !== "" ? strtolower($m[1]) : "legacy (bez \$host)";
-        $ip = $m[2];
-        $ts = strtotime($m[3]);
+        $ip   = $m[2];
+        $ts   = strtotime($m[3]);
         if (!$ts) continue;
+
+        $reqParts = explode(" ", $m[4]);
+        $path = $reqParts[1] ?? "/";
+        if (strlen($path) > 60) $path = substr($path, 0, 57) . "...";
+        $ua = trim($m[6] ?? "");
+        if (strlen($ua) > 45) $ua = substr($ua, 0, 42) . "...";
 
         $day = date("Y-m-d", $ts);
         if (!isset($daily[$day][$host])) {
@@ -46,13 +64,37 @@ foreach ($logFiles as $file) {
         }
         $daily[$day][$host]["hits"]++;
         $daily[$day][$host]["ips"][substr(md5($ip), 0, 10)] = 1;
+
+        if (!isset($ips[$ip])) {
+            $ips[$ip] = [
+                "ip"        => $ip,
+                "hits"      => 0,
+                "h24"       => 0,
+                "d7"        => 0,
+                "d30"       => 0,
+                "last_seen" => 0,
+                "domains"   => [],
+                "last_path" => $path,
+                "ua_short"  => $ua
+            ];
+        }
+        $ips[$ip]["hits"]++;
+        if ($ts >= $t24h) $ips[$ip]["h24"]++;
+        if ($ts >= $t7d)  $ips[$ip]["d7"]++;
+        if ($ts >= $t30d) $ips[$ip]["d30"]++;
+
+        $ips[$ip]["domains"][$host] = ($ips[$ip]["domains"][$host] ?? 0) + 1;
+        if ($ts >= $ips[$ip]["last_seen"]) {
+            $ips[$ip]["last_seen"] = $ts;
+            $ips[$ip]["last_path"] = $path;
+            if ($ua !== "" && $ua !== "-") $ips[$ip]["ua_short"] = $ua;
+        }
     }
     $isGz ? gzclose($fh) : fclose($fh);
 }
 
-// Recompute windows from daily + current logs
 $summary = [];
-$today = date("Y-m-d", $now);
+$d24 = date("Y-m-d", $t24h);
 $d7  = date("Y-m-d", $t7d);
 $d30 = date("Y-m-d", $t30d);
 
@@ -67,22 +109,22 @@ foreach ($daily as $day => $hosts) {
             ];
         }
         $hits = $info["hits"] ?? 0;
-        $ips  = $info["ips"] ?? [];
+        $ipMap = $info["ips"] ?? [];
 
         $summary[$host]["lifetime"]["hits"] += $hits;
-        $summary[$host]["lifetime"]["ips"] += $ips;
+        $summary[$host]["lifetime"]["ips"] += $ipMap;
 
         if ($day >= $d30) {
             $summary[$host]["30d"]["hits"] += $hits;
-            $summary[$host]["30d"]["ips"] += $ips;
+            $summary[$host]["30d"]["ips"] += $ipMap;
         }
         if ($day >= $d7) {
             $summary[$host]["7d"]["hits"] += $hits;
-            $summary[$host]["7d"]["ips"] += $ips;
+            $summary[$host]["7d"]["ips"] += $ipMap;
         }
-        if ($day >= date("Y-m-d", $t24h)) {
+        if ($day >= $d24) {
             $summary[$host]["24h"]["hits"] += $hits;
-            $summary[$host]["24h"]["ips"] += $ips;
+            $summary[$host]["24h"]["ips"] += $ipMap;
         }
     }
 }
@@ -90,27 +132,39 @@ foreach ($daily as $day => $hosts) {
 $outputHosts = [];
 foreach ($summary as $host => $win) {
     $outputHosts[$host] = [
-        "h24_hits" => $win["24h"]["hits"],
-        "h24_uniq" => count($win["24h"]["ips"]),
-        "d7_hits"  => $win["7d"]["hits"],
-        "d7_uniq"  => count($win["7d"]["ips"]),
-        "d30_hits" => $win["30d"]["hits"],
-        "d30_uniq" => count($win["30d"]["ips"]),
+        "h24_hits"  => $win["24h"]["hits"],
+        "h24_uniq"  => count($win["24h"]["ips"]),
+        "d7_hits"   => $win["7d"]["hits"],
+        "d7_uniq"   => count($win["7d"]["ips"]),
+        "d30_hits"  => $win["30d"]["hits"],
+        "d30_uniq"  => count($win["30d"]["ips"]),
         "life_hits" => $win["lifetime"]["hits"],
         "life_uniq" => count($win["lifetime"]["ips"]),
     ];
 }
-
 uasort($outputHosts, fn($a, $b) => $b["life_hits"] <=> $a["life_hits"]);
 
-$payload = json_encode([
-    "updated_at" => date("Y-m-d H:i:s", $now),
-    "hosts" => $outputHosts,
-    "daily" => $daily
-], JSON_UNESCAPED_UNICODE);
+foreach ($ips as &$ipRow) {
+    $ipRow["last_seen_iso"] = date("Y-m-d H:i:s", $ipRow["last_seen"]);
+}
+unset($ipRow);
+uasort($ips, fn($a, $b) => $b["hits"] <=> $a["hits"]);
 
-@file_put_contents($statsFile, $payload);
+$updatedAt = date("Y-m-d H:i:s", $now);
+
+@file_put_contents($statsFile, json_encode([
+    "updated_at" => $updatedAt,
+    "hosts"      => $outputHosts,
+    "daily"      => $daily
+], JSON_UNESCAPED_UNICODE));
+
+@file_put_contents($ipsFile, json_encode([
+    "updated_at" => $updatedAt,
+    "ips"        => $ips
+], JSON_UNESCAPED_UNICODE));
+
 echo json_encode([
-    "updated_at" => date("Y-m-d H:i:s", $now),
-    "hosts" => $outputHosts
+    "updated_at" => $updatedAt,
+    "hosts"      => $outputHosts,
+    "ips"        => array_values($ips)
 ], JSON_UNESCAPED_UNICODE);
