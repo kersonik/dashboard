@@ -98,6 +98,17 @@
             font-size: 0.7rem;
             margin: 1px 2px;
         }
+        .badge-tag {
+            display: inline-block;
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-size: 0.68rem;
+            font-weight: 600;
+            margin-left: 4px;
+        }
+        .tag-Cloudflare { background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.3); }
+        .tag-Scanner { background: rgba(248, 81, 73, 0.15); color: #f85149; border: 1px solid rgba(248, 81, 73, 0.3); }
+        .tag-Bot { background: rgba(167, 139, 250, 0.15); color: #a78bfa; border: 1px solid rgba(167, 139, 250, 0.3); }
     </style>
 </head>
 <body>
@@ -141,6 +152,12 @@
             <option value="h24">Posledních 24h</option>
             <option value="d7">Posledních 7 dní</option>
             <option value="d30">Posledních 30 dní</option>
+        </select>
+        <select id="filter-tag" onchange="renderIps()">
+            <option value="">Všechny typy</option>
+            <option value="Cloudflare">Cloudflare</option>
+            <option value="Scanner">Scanner</option>
+            <option value="Bot">Bot</option>
         </select>
         <select id="filter-sort" onchange="renderIps()">
             <option value="hits">Řadit: Počet přístupů</option>
@@ -211,12 +228,14 @@ async function loadTraffic(force = false) {
 function renderIps() {
     const qIp = document.getElementById('filter-ip').value.trim().toLowerCase();
     const qDom = document.getElementById('filter-domain').value;
+    const qTag = document.getElementById('filter-tag').value;
     const win = document.getElementById('filter-window').value;
     const sortBy = document.getElementById('filter-sort').value;
 
     let list = ALL_IPS.filter(row => {
-        if (qIp && !row.ip.toLowerCase().includes(qIp)) return false;
+        if (qIp && !row.ip.toLowerCase().includes(qIp) && !(row.cf_ips || []).some(c => c.toLowerCase().includes(qIp))) return false;
         if (qDom && !(row.domains && row.domains[qDom])) return false;
+        if (qTag && !(row.tags && row.tags.includes(qTag))) return false;
         if ((row[win] || 0) <= 0) return false;
         return true;
     });
@@ -241,9 +260,15 @@ function renderIps() {
         const domBadges = Object.entries(row.domains || {})
             .map(([d, c]) => `<span class="badge-dom">${d} (${c})</span>`)
             .join(' ');
+        const tagBadges = (row.tags || [])
+            .map(t => `<span class="badge-tag tag-${t}">${t}</span>`)
+            .join('');
+        const cfLine = (row.cf_ips && row.cf_ips.length)
+            ? `<div class="sub">CF: ${row.cf_ips.join(', ')}</div>`
+            : '';
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td>${row.ip}</td>
+            <td>${row.ip}${tagBadges}${cfLine}</td>
             <td><strong>${row[win] || 0}</strong></td>
             <td class="left">${domBadges}</td>
             <td class="left"><div>${row.last_path || '/'}</div><div class="sub">${row.ua_short || ''}</div></td>

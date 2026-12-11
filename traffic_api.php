@@ -21,6 +21,24 @@ if (!isset($_GET["refresh"]) && file_exists($statsFile) && file_exists($ipsFile)
     exit;
 }
 
+function isCloudflareIp(string $ip): bool {
+    return (bool)preg_match('/^(104\.(1[6-9]|2[0-9]|3[01])\.|172\.(6[4-9]|7[01])\.|141\.101\.|108\.162\.|162\.158\.|188\.114\.|190\.93\.|197\.234\.|198\.41\.|173\.245\.|103\.2[12]\.|103\.31\.)/', $ip);
+}
+
+function detectTags(string $ip, string $path, string $ua, array $cfIps): array {
+    $tags = [];
+    if (!empty($cfIps) || isCloudflareIp($ip)) {
+        $tags[] = "Cloudflare";
+    }
+    if (preg_match('/(\.env|wp-login|xmlrpc|phpmyadmin|\.git|actuator|eval-stdin)/i', $path)) {
+        $tags[] = "Scanner";
+    }
+    if (preg_match('/(bot|crawler|spider|curl|python|libwww|scan|zgrab|masscan)/i', $ua)) {
+        $tags[] = "Bot";
+    }
+    return $tags;
+}
+
 $logFiles = array_merge(
     glob("/var/log/nginx/access.log*.gz") ?: [],
     array_filter(["/var/log/nginx/access.log.1", "/var/log/nginx/access.log"], "file_exists")
@@ -35,7 +53,7 @@ $existingStats = file_exists($statsFile) ? (json_decode(file_get_contents($stats
 $daily = $existingStats["daily"] ?? [];
 
 $ips = [];
-$pattern = '/^(?:([a-zA-Z0-9.-]+)\s+)?(\d+\.\d+\.\d+\.\d+|[0-9a-fA-F:]+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([^"]*)"\s+(\d{3})\s+\d+\s+"[^"]*"\s+"([^"]*)"/';
+$pattern = '/^(?:([a-zA-Z0-9.-]+)\s+)?(\d+\.\d+\.\d+\.\d+|[0-9a-fA-F:]+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([^"]*)"\s+(\d{3})\s+\d+\s+"[^"]*"\s+"([^"]*)"(?:\s+"([^"]*)")?/';
 
 foreach ($logFiles as $file) {
     $isGz = str_ends_with($file, ".gz");
@@ -57,6 +75,8 @@ foreach ($logFiles as $file) {
         if (strlen($path) > 60) $path = substr($path, 0, 57) . "...";
         $ua = trim($m[6] ?? "");
         if (strlen($ua) > 45) $ua = substr($ua, 0, 42) . "...";
+        $cfIp = trim($m[7] ?? "");
+        if ($cfIp === "-" || $cfIp === "") $cfIp = "";
 
         $day = date("Y-m-d", $ts);
         if (!isset($daily[$day][$host])) {
@@ -74,6 +94,7 @@ foreach ($logFiles as $file) {
                 "d30"       => 0,
                 "last_seen" => 0,
                 "domains"   => [],
+                "cf_ips"    => [],
                 "last_path" => $path,
                 "ua_short"  => $ua
             ];
@@ -84,6 +105,9 @@ foreach ($logFiles as $file) {
         if ($ts >= $t30d) $ips[$ip]["d30"]++;
 
         $ips[$ip]["domains"][$host] = ($ips[$ip]["domains"][$host] ?? 0) + 1;
+        if ($cfIp !== "" && count($ips[$ip]["cf_ips"]) < 5 && !in_array($cfIp, $ips[$ip]["cf_ips"], true)) {
+            $ips[$ip]["cf_ips"][] = $cfIp;
+        }
         if ($ts >= $ips[$ip]["last_seen"]) {
             $ips[$ip]["last_seen"] = $ts;
             $ips[$ip]["last_path"] = $path;
@@ -146,6 +170,7 @@ uasort($outputHosts, fn($a, $b) => $b["life_hits"] <=> $a["life_hits"]);
 
 foreach ($ips as &$ipRow) {
     $ipRow["last_seen_iso"] = date("Y-m-d H:i:s", $ipRow["last_seen"]);
+    $ipRow["tags"] = detectTags($ipRow["ip"], $ipRow["last_path"], $ipRow["ua_short"], $ipRow["cf_ips"]);
 }
 unset($ipRow);
 uasort($ips, fn($a, $b) => $b["hits"] <=> $a["hits"]);
