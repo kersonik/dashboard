@@ -55,6 +55,10 @@
         th:first-child, td:first-child { text-align: left; color: var(--text-bright); font-weight: 600; }
         td.left, th.left { text-align: left; }
         th { color: var(--text-dim); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 1px; }
+        th.sortable { cursor: pointer; user-select: none; transition: color 0.15s; }
+        th.sortable:hover { color: var(--text-bright); }
+        th.sort-active { color: var(--accent); }
+        .sort-ind { font-size: 0.65rem; margin-left: 4px; }
         tr:last-child td { border-bottom: none; }
         tr:hover td { background: rgba(59, 130, 246, 0.05); }
         .sub { color: var(--text-dim); font-size: 0.75rem; }
@@ -159,10 +163,12 @@
             <option value="Scanner">Scanner</option>
             <option value="Bot">Bot</option>
         </select>
-        <select id="filter-sort" onchange="renderIps()">
+        <select id="filter-sort" onchange="onSortSelect()">
             <option value="hits">Řadit: Počet přístupů</option>
             <option value="last_seen">Řadit: Poslední přístup</option>
             <option value="ip">Řadit: IP adresa</option>
+            <option value="domains">Řadit: Domény</option>
+            <option value="path">Řadit: Poslední cesta</option>
         </select>
     </div>
 
@@ -170,11 +176,11 @@
         <table>
             <thead>
                 <tr>
-                    <th>IP adresa</th>
-                    <th>Přístupy</th>
-                    <th class="left">Domény</th>
-                    <th class="left">Poslední cesta / UA</th>
-                    <th>Poslední přístup</th>
+                    <th class="sortable" data-sort="ip" onclick="toggleSort('ip')">IP adresa<span class="sort-ind"></span></th>
+                    <th class="sortable" data-sort="hits" onclick="toggleSort('hits')">Přístupy<span class="sort-ind"></span></th>
+                    <th class="left sortable" data-sort="domains" onclick="toggleSort('domains')">Domény<span class="sort-ind"></span></th>
+                    <th class="left sortable" data-sort="path" onclick="toggleSort('path')">Poslední cesta / UA<span class="sort-ind"></span></th>
+                    <th class="sortable" data-sort="last_seen" onclick="toggleSort('last_seen')">Poslední přístup<span class="sort-ind"></span></th>
                 </tr>
             </thead>
             <tbody id="ips-body">
@@ -186,6 +192,47 @@
 
 <script>
 let ALL_IPS = [];
+let SORT_COL = 'hits';
+let SORT_DIR = 'desc';
+
+function ipToNum(ip) {
+    const p = ip.split('.');
+    if (p.length !== 4) return null;
+    return p.reduce((acc, oct) => (acc * 256) + (parseInt(oct, 10) || 0), 0);
+}
+
+function toggleSort(col) {
+    if (SORT_COL === col) {
+        SORT_DIR = SORT_DIR === 'asc' ? 'desc' : 'asc';
+    } else {
+        SORT_COL = col;
+        SORT_DIR = (col === 'hits' || col === 'last_seen') ? 'desc' : 'asc';
+    }
+    const sel = document.getElementById('filter-sort');
+    if (sel) sel.value = col;
+    renderIps();
+}
+
+function onSortSelect() {
+    const col = document.getElementById('filter-sort').value;
+    SORT_COL = col;
+    SORT_DIR = (col === 'hits' || col === 'last_seen') ? 'desc' : 'asc';
+    renderIps();
+}
+
+function updateSortHeaders() {
+    document.querySelectorAll('th.sortable').forEach(th => {
+        const col = th.getAttribute('data-sort');
+        const ind = th.querySelector('.sort-ind');
+        if (col === SORT_COL) {
+            th.classList.add('sort-active');
+            if (ind) ind.textContent = SORT_DIR === 'asc' ? '▲' : '▼';
+        } else {
+            th.classList.remove('sort-active');
+            if (ind) ind.textContent = '';
+        }
+    });
+}
 
 async function loadTraffic(force = false) {
     try {
@@ -241,10 +288,28 @@ function renderIps() {
     });
 
     list.sort((a, b) => {
-        if (sortBy === 'last_seen') return (b.last_seen || 0) - (a.last_seen || 0);
-        if (sortBy === 'ip') return a.ip.localeCompare(b.ip);
-        return (b[win] || 0) - (a[win] || 0);
+        let cmp = 0;
+        if (SORT_COL === 'hits') {
+            cmp = (a[win] || 0) - (b[win] || 0);
+        } else if (SORT_COL === 'last_seen') {
+            cmp = (a.last_seen || 0) - (b.last_seen || 0);
+        } else if (SORT_COL === 'ip') {
+            const na = ipToNum(a.ip);
+            const nb = ipToNum(b.ip);
+            cmp = (na !== null && nb !== null) ? (na - nb) : a.ip.localeCompare(b.ip);
+        } else if (SORT_COL === 'domains') {
+            const da = Object.keys(a.domains || {}).sort().join(',').toLowerCase();
+            const db = Object.keys(b.domains || {}).sort().join(',').toLowerCase();
+            cmp = da.localeCompare(db);
+        } else if (SORT_COL === 'path') {
+            const pa = (a.last_path || '').toLowerCase();
+            const pb = (b.last_path || '').toLowerCase();
+            cmp = pa.localeCompare(pb);
+        }
+        return SORT_DIR === 'asc' ? cmp : -cmp;
     });
+
+    updateSortHeaders();
 
     document.getElementById('ip-count').innerText = list.length;
     const tbody = document.getElementById('ips-body');
